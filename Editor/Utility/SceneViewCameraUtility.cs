@@ -111,6 +111,10 @@ namespace SceneRotationToolkit.Editor
                 targetOrthographic = true;
             }
 
+            // In fake 2D the camera looks straight along Z, so the pivot depth is invisible. Keeping it on Z = 0
+            // makes objects created at the pivot (GameObject > Create ...) land on the 2D plane
+            if (to.is2DMode) targetPivot.z = 0f;
+
             Quaternion target;
             if (to.is2DMode)
             {
