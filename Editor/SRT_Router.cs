@@ -64,10 +64,26 @@ namespace SceneRotationToolkit.Editor
             var sv = SceneView.lastActiveSceneView;
             if (sv == null) return;
 
-            var snapshot = SRT_SceneViewState.PreviousState;
-            if (snapshot.debugMode != SRT_SceneViewState.DebugMode) return;
+            var from = SRT_SceneViewState.PreviousState;
+            var to = SRT_SceneViewState.CurrentState;
 
-            SceneViewCameraUtility.ApplyState(sv, SRT_SceneViewState.Is2DMode, SRT_SceneViewState.SceneZRotation, BuildMessage());
+            // Only the debug mode changed, the camera stays as it is
+            if (from.enableTool == to.enableTool &&
+                from.is2DMode == to.is2DMode &&
+                Mathf.Approximately(from.sceneZRotation, to.sceneZRotation))
+                return;
+
+            SceneViewCameraUtility.ApplyTransition(sv, from, to, BuildMessage());
+
+            // The Scene View was in Unity's 2D mode, so continue in the toolkit's 2D mode
+            if (!from.enableTool && to.enableTool && !to.is2DMode && SceneViewCameraUtility.WasInUnity2DMode)
+            {
+                EditorApplication.delayCall += () =>
+                {
+                    if (SRT_SceneViewState.EnableTool && !SRT_SceneViewState.Is2DMode)
+                        SRT_SceneViewState.Toggle2DMode();
+                };
+            }
         }
 
         private static void OnSceneGUI(SceneView sv)

@@ -36,6 +36,7 @@ namespace SceneRotationToolkit.Editor
         public static event Action onChanged;
 
         public static SceneViewStateSnapshot PreviousState { get; private set; }
+        public static SceneViewStateSnapshot CurrentState => CreateSnapshot();
 
         public static void SetRotation(RotationState rotation)
         {
