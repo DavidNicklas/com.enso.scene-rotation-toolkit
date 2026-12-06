@@ -35,3 +35,7 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+### Visual Studio / IDE
+# Visual Studio cache and user settings folder
+.vs/
