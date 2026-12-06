@@ -18,6 +18,19 @@ namespace SceneRotationToolkit.Editor
             public const string ORTHOGRAPHIC       = "SceneRotationToolkit.Restore.Orthographic";
             public const string ROTATION_LOCKED    = "SceneRotationToolkit.Restore.RotationLocked";
             public const string ORIENTATION_GIZMO  = "SceneRotationToolkit.Restore.OrientationGizmo";
+            public const string VIEW_BEFORE_2D     = "SceneRotationToolkit.Restore.ViewBefore2D";
+        }
+
+        /// <summary>
+        /// The 3D camera view right before entering fake 2D mode
+        /// </summary>
+        [System.Serializable]
+        private struct SavedView
+        {
+            public Vector3 pivot;
+            public Quaternion rotation;
+            public float size;
+            public float sceneZRotation;
         }
 
         private static SceneView pendingView;
@@ -66,8 +79,37 @@ namespace SceneRotationToolkit.Editor
                 sv.in2DMode = false;
             }
 
-            if (leaving2D) RestoreFake2DSettings(sv);
-            if (entering2D) EnterFake2DSettings(sv);
+            // The projection is not set directly (that snaps), it is handed to LookAt below,
+            // which blends perspective <-> orthographic together with the rotation, like Unity's own 2D toggle
+            bool targetOrthographic = sv.orthographic;
+            Vector3 targetPivot = sv.pivot;
+            float targetSize = sv.size;
+
+            // Rotation the 3D view is based on. Normally the current camera, after leaving 2D the saved view
+            Quaternion baseRotation = GetBaseRotation(sv);
+            float baseSceneZ = from.sceneZRotation;
+
+            if (leaving2D)
+            {
+                // Unlock before LookAt so nothing holds the rotation in place
+                targetOrthographic = RestoreFake2DSettings(sv);
+
+                // Go back to where the camera was before entering 2D
+                if (TryTakeSavedView(out var saved))
+                {
+                    targetPivot = saved.pivot;
+                    targetSize = saved.size;
+                    baseRotation = saved.rotation;
+                    baseSceneZ = saved.sceneZRotation;
+                }
+            }
+
+            if (entering2D)
+            {
+                SaveFake2DSettings(sv);
+                SaveView(sv.pivot, baseRotation, sv.size, from.sceneZRotation);
+                targetOrthographic = true;
+            }
 
             Quaternion target;
             if (to.is2DMode)
@@ -77,17 +119,21 @@ namespace SceneRotationToolkit.Editor
             }
             else
             {
-                // 3D: rotate the current view by the change in scene rotation, so the camera keeps
+                // 3D: rotate the view by the change in scene rotation, so the camera keeps
                 // the same angle to the newly edited world as it had to the previous one
-                float delta = Mathf.DeltaAngle(from.sceneZRotation, to.sceneZRotation);
-                target = Quaternion.AngleAxis(delta, Vector3.forward) * GetBaseRotation(sv);
+                // (if the world was switched while in 2D, the saved view is turned to the new world)
+                float delta = Mathf.DeltaAngle(baseSceneZ, to.sceneZRotation);
+                target = Quaternion.AngleAxis(delta, Vector3.forward) * baseRotation;
             }
 
-            sv.LookAt(sv.pivot, target, sv.size, sv.orthographic, false);
+            sv.LookAt(targetPivot, target, targetSize, targetOrthographic, false);
 
             pendingView = sv;
             pendingRotation = target;
             pendingUntil = EditorApplication.timeSinceStartup + ROTATION_ANIMATION_TIME;
+
+            // Lock only after the animated transition was started, so the lock cannot block it
+            if (entering2D) LockFake2DSettings(sv);
 
             if (disabling && WasInUnity2DMode)
             {
@@ -110,22 +156,54 @@ namespace SceneRotationToolkit.Editor
             return sv.rotation;
         }
 
-        private static void EnterFake2DSettings(SceneView sv)
+        private static void SaveView(Vector3 pivot, Quaternion rotation, float size, float sceneZRotation)
+        {
+            var view = new SavedView
+            {
+                pivot = pivot,
+                rotation = rotation,
+                size = size,
+                sceneZRotation = sceneZRotation
+            };
+            EditorPrefs.SetString(Keys.VIEW_BEFORE_2D, JsonUtility.ToJson(view));
+        }
+
+        /// <summary>
+        /// Reads and clears the view saved when entering 2D. False if there is none (e.g. 2D was entered by an older version)
+        /// </summary>
+        private static bool TryTakeSavedView(out SavedView view)
+        {
+            view = default;
+
+            string json = EditorPrefs.GetString(Keys.VIEW_BEFORE_2D, string.Empty);
+            EditorPrefs.DeleteKey(Keys.VIEW_BEFORE_2D);
+            if (string.IsNullOrEmpty(json)) return false;
+
+            view = JsonUtility.FromJson<SavedView>(json);
+            return view.size > 0f;
+        }
+
+        private static void SaveFake2DSettings(SceneView sv)
         {
             EditorPrefs.SetBool(Keys.ORTHOGRAPHIC, sv.orthographic);
             EditorPrefs.SetBool(Keys.ROTATION_LOCKED, sv.isRotationLocked);
             EditorPrefs.SetBool(Keys.ORIENTATION_GIZMO, GetOrientationGizmoDisplayed(sv));
+        }
 
-            sv.orthographic = true;
+        private static void LockFake2DSettings(SceneView sv)
+        {
             sv.isRotationLocked = true;
             SetOrientationGizmoDisplayed(sv, false);
         }
 
-        private static void RestoreFake2DSettings(SceneView sv)
+        /// <summary>
+        /// Restores rotation lock and orientation gizmo, and returns the projection to blend back to
+        /// </summary>
+        private static bool RestoreFake2DSettings(SceneView sv)
         {
-            sv.orthographic = EditorPrefs.GetBool(Keys.ORTHOGRAPHIC, false);
             sv.isRotationLocked = EditorPrefs.GetBool(Keys.ROTATION_LOCKED, false);
             SetOrientationGizmoDisplayed(sv, EditorPrefs.GetBool(Keys.ORIENTATION_GIZMO, true));
+            return EditorPrefs.GetBool(Keys.ORTHOGRAPHIC, false);
         }
 
         private static bool GetOrientationGizmoDisplayed(SceneView sv)
