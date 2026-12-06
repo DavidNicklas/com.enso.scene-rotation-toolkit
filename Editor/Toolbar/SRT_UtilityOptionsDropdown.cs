@@ -15,12 +15,21 @@ namespace SceneRotationToolkit.Editor
             tooltip = "Scene Rotation Toolkit Options";
             icon = EditorGUIUtility.IconContent("RotateTool").image as Texture2D;
 
+            // The button owns its clicked event, so it never needs to be removed.
+            // Overlay elements get detached and re-attached (dock, collapse, maximize, layout change),
+            // so the external state subscription is tied to attach/detach instead of the constructor.
             clicked += ShowMenu;
-            RegisterCallback<DetachFromPanelEvent>(_ => clicked -= ShowMenu);
 
-            SRT_SceneViewState.onChanged += UpdateAppearance;
+            RegisterCallback<AttachToPanelEvent>(_ => OnAttach());
             RegisterCallback<DetachFromPanelEvent>(_ => SRT_SceneViewState.onChanged -= UpdateAppearance);
 
+            UpdateAppearance();
+        }
+
+        private void OnAttach()
+        {
+            SRT_SceneViewState.onChanged -= UpdateAppearance;
+            SRT_SceneViewState.onChanged += UpdateAppearance;
             UpdateAppearance();
         }
 

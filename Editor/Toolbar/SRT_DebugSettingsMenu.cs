@@ -17,10 +17,18 @@ namespace SceneRotationToolkit.Editor
             tooltip = "Toggle Debug Infos";
 
             this.RegisterValueChangedCallback(OnToggleChanged);
+            // The element owns dropdownClicked, so it never needs to be removed.
             dropdownClicked += OnDropdownClicked;
-            SRT_SceneViewState.onChanged += Sync;
-            RegisterCallback<DetachFromPanelEvent>(_ => dropdownClicked -= OnDropdownClicked);
+
+            RegisterCallback<AttachToPanelEvent>(_ => OnAttach());
             RegisterCallback<DetachFromPanelEvent>(_ => SRT_SceneViewState.onChanged -= Sync);
+            Sync();
+        }
+
+        private void OnAttach()
+        {
+            SRT_SceneViewState.onChanged -= Sync;
+            SRT_SceneViewState.onChanged += Sync;
             Sync();
         }
 
@@ -40,10 +48,8 @@ namespace SceneRotationToolkit.Editor
 
         private void OnDropdownClicked()
         {
-            var popUp = new SRT_DebugSettingsPopup();
-            var mousePosition = Event.current.mousePosition;
-            var rect = new Rect(mousePosition.x, mousePosition.y - 20f, 40, 40);
-            PopupWindow.Show(rect, popUp);
+            // Event.current can be null inside a UI Toolkit callback, so anchor the popup to the button itself
+            PopupWindow.Show(worldBound, new SRT_DebugSettingsPopup());
         }
 
         private void UpdateIcon()

@@ -21,8 +21,15 @@ namespace SceneRotationToolkit.Editor
                 SRT_SceneViewState.Toggle2DMode();
             });
 
-            SRT_SceneViewState.onChanged += Sync;
+            RegisterCallback<AttachToPanelEvent>(_ => OnAttach());
             RegisterCallback<DetachFromPanelEvent>(_ => SRT_SceneViewState.onChanged -= Sync);
+            Sync();
+        }
+
+        private void OnAttach()
+        {
+            SRT_SceneViewState.onChanged -= Sync;
+            SRT_SceneViewState.onChanged += Sync;
             Sync();
         }
 
