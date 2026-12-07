@@ -1,3 +1,4 @@
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -37,6 +38,15 @@ namespace SceneRotationToolkit.Editor
         private static Quaternion pendingRotation;
         private static double pendingUntil;
 
+        // The 3D view Unity remembered for its own 2D mode, captured when the toolkit takes over from Unity's 2D
+        private static bool hasUnity3DView;
+        private static Quaternion unity3DRotation;
+        private static bool unity3DOrthographic;
+        private static float unity3DSceneZ;
+
+        private static readonly FieldInfo LastSceneViewOrthoField =
+            typeof(SceneView).GetField("m_LastSceneViewOrtho", BindingFlags.Instance | BindingFlags.NonPublic);
+
         /// <summary>
         /// The "up" direction of the currently edited world, i.e. world up rotated around Z by the scene rotation
         /// </summary>
@@ -72,16 +82,26 @@ namespace SceneRotationToolkit.Editor
             bool entering2D = !from.is2DMode && to.is2DMode;
             bool leaving2D  = from.is2DMode && !to.is2DMode;
 
+            if (enabling) EditorPrefs.SetBool(Keys.UNITY_2D_MODE, sv.in2DMode);
+
+            // A captured Unity 3D view only belongs to the next entry into fake 2D
+            if (disabling || leaving2D) hasUnity3DView = false;
+
             // Unity's own 2D mode locks the camera to world up, so it has to be off while the tool is active
-            if (enabling)
+            // (enabling) or while in fake 2D (entering). Unity's camera is in its 2D view at this point, so the
+            // real 3D view has to be taken from what Unity remembered when its 2D mode was entered.
+            bool leftUnity2D = false;
+            if ((enabling || entering2D) && sv.in2DMode)
             {
-                EditorPrefs.SetBool(Keys.UNITY_2D_MODE, sv.in2DMode);
+                CaptureUnity3DView(sv, from.sceneZRotation);
                 sv.in2DMode = false;
+                leftUnity2D = true;
             }
 
             // The projection is not set directly (that snaps), it is handed to LookAt below,
-            // which blends perspective <-> orthographic together with the rotation, like Unity's own 2D toggle
-            bool targetOrthographic = sv.orthographic;
+            // which blends perspective <-> orthographic together with the rotation, like Unity's own 2D toggle.
+            // Coming from Unity's 2D the camera stays orthographic, the toolkit continues in its own 2D mode.
+            bool targetOrthographic = leftUnity2D || sv.orthographic;
             Vector3 targetPivot = sv.pivot;
             float targetSize = sv.size;
 
@@ -106,8 +126,19 @@ namespace SceneRotationToolkit.Editor
 
             if (entering2D)
             {
-                SaveFake2DSettings(sv);
-                SaveView(sv.pivot, baseRotation, sv.size, from.sceneZRotation);
+                if (hasUnity3DView)
+                {
+                    // Entered from Unity's 2D mode: remember the 3D view from before Unity's 2D, not Unity's 2D view
+                    SaveFake2DSettings(sv, unity3DOrthographic);
+                    SaveView(sv.pivot, unity3DRotation, sv.size, unity3DSceneZ);
+                    hasUnity3DView = false;
+                }
+                else
+                {
+                    SaveFake2DSettings(sv, sv.orthographic);
+                    SaveView(sv.pivot, baseRotation, sv.size, from.sceneZRotation);
+                }
+
                 targetOrthographic = true;
             }
 
@@ -130,19 +161,30 @@ namespace SceneRotationToolkit.Editor
                 target = Quaternion.AngleAxis(delta, Vector3.forward) * baseRotation;
             }
 
-            sv.LookAt(targetPivot, target, targetSize, targetOrthographic, false);
+            // Leaving fake 2D straight into Unity's own 2D mode: either Unity's 2D was switched on while in fake 2D,
+            // or the tool gets disabled and the Scene View was in Unity's 2D mode before the tool was enabled
+            bool intoUnity2D = leaving2D && (sv.in2DMode || (disabling && WasInUnity2DMode));
 
-            pendingView = sv;
-            pendingRotation = target;
-            pendingUntil = EditorApplication.timeSinceStartup + ROTATION_ANIMATION_TIME;
-
-            // Lock only after the animated transition was started, so the lock cannot block it
-            if (entering2D) LockFake2DSettings(sv);
-
-            if (disabling && WasInUnity2DMode)
+            if (intoUnity2D)
             {
-                ClearPendingRotation();
-                sv.in2DMode = true;
+                SnapIntoUnity2DMode(sv, target, targetOrthographic);
+            }
+            else
+            {
+                sv.LookAt(targetPivot, target, targetSize, targetOrthographic, false);
+
+                pendingView = sv;
+                pendingRotation = target;
+                pendingUntil = EditorApplication.timeSinceStartup + ROTATION_ANIMATION_TIME;
+
+                // Lock only after the animated transition was started, so the lock cannot block it
+                if (entering2D) LockFake2DSettings(sv);
+
+                if (disabling && WasInUnity2DMode)
+                {
+                    ClearPendingRotation();
+                    sv.in2DMode = true;
+                }
             }
 
             if (!string.IsNullOrEmpty(notificationMessage))
@@ -150,6 +192,29 @@ namespace SceneRotationToolkit.Editor
                 sv.ShowNotification(new GUIContent(notificationMessage), 1.5f);
             }
             sv.Repaint();
+        }
+
+        /// <summary>
+        /// Unity remembers the 3D view (rotation and projection) at the moment its 2D mode is entered and returns to it
+        /// when 2D is left. If Unity's 2D was entered from fake 2D, it remembered the orthographic fake 2D view,
+        /// so leaving Unity's 2D later ended up orthographic instead of perspective.
+        /// This re-enters Unity's 2D from the restored 3D view, so that one is remembered instead,
+        /// and snaps without animating, so the 2D view on screen does not visibly change.
+        /// </summary>
+        private static void SnapIntoUnity2DMode(SceneView sv, Quaternion rotation3D, bool orthographic3D)
+        {
+            Vector3 pivot = sv.pivot;
+            float size = sv.size;
+
+            // Instantly put the camera into the 3D view Unity should return to
+            sv.in2DMode = false;
+            sv.LookAt(pivot, rotation3D, size, orthographic3D, true);
+
+            // Unity stores that view now, then snap to its 2D view right away (Unity's 2D looks along +Z with world up)
+            sv.in2DMode = true;
+            sv.LookAt(pivot, Quaternion.identity, size, true, true);
+
+            ClearPendingRotation();
         }
 
         private static Quaternion GetBaseRotation(SceneView sv)
@@ -187,9 +252,22 @@ namespace SceneRotationToolkit.Editor
             return view.size > 0f;
         }
 
-        private static void SaveFake2DSettings(SceneView sv)
+        /// <summary>
+        /// Stores the 3D view Unity remembered when its 2D mode was entered (Unity returns to it when leaving 2D)
+        /// </summary>
+        private static void CaptureUnity3DView(SceneView sv, float sceneZRotation)
         {
-            EditorPrefs.SetBool(Keys.ORTHOGRAPHIC, sv.orthographic);
+            hasUnity3DView = true;
+            unity3DRotation = sv.lastSceneViewRotation;
+            unity3DSceneZ = sceneZRotation;
+
+            // Unity keeps the remembered projection private. If it can't be read, assume perspective
+            unity3DOrthographic = LastSceneViewOrthoField != null && LastSceneViewOrthoField.GetValue(sv) is bool ortho && ortho;
+        }
+
+        private static void SaveFake2DSettings(SceneView sv, bool orthographic)
+        {
+            EditorPrefs.SetBool(Keys.ORTHOGRAPHIC, orthographic);
             EditorPrefs.SetBool(Keys.ROTATION_LOCKED, sv.isRotationLocked);
             EditorPrefs.SetBool(Keys.ORIENTATION_GIZMO, GetOrientationGizmoDisplayed(sv));
         }

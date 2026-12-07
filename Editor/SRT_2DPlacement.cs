@@ -65,9 +65,19 @@ namespace SceneRotationToolkit.Editor
                 if (stream.GetEventType(i) != ObjectChangeKind.CreateGameObjectHierarchy) continue;
 
                 stream.GetCreateGameObjectHierarchyEvent(i, out var data);
-                if (EditorUtility.InstanceIDToObject(data.instanceId) is GameObject go)
+                if (FindObject(data.instanceId) is GameObject go)
                     SnapToZPlane(go.transform);
             }
+        }
+
+        private static Object FindObject(int instanceId)
+        {
+#if UNITY_6000_3_OR_NEWER
+            // InstanceIDToObject is obsolete since Unity 6.3, the int converts implicitly to an EntityId
+            return EditorUtility.EntityIdToObject(instanceId);
+#else
+            return EditorUtility.InstanceIDToObject(instanceId);
+#endif
         }
 
         private static void SnapToZPlane(Transform t)
